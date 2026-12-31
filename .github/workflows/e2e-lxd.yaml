@@ -1,0 +1,63 @@
+---
+name: E2E -- LXD
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  e2e-lxd:
+    name: E2E Ubuntu (lxd)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Build wheel
+        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        with:
+          output-dir: wheelhouse
+        env:
+          CIBW_BUILD: "cp311-*_x86_64"
+          CIBW_SKIP: "*-musllinux_x86_64"
+          CIBW_ARCHS: "native"
+          CIBW_ENVIRONMENT: >
+            PATH=$PATH:/usr/local/go/bin
+          CIBW_BEFORE_ALL_LINUX: |
+            curl -o go.tar.gz https://dl.google.com/go/go1.26.8.linux-amd64.tar.gz
+            tar -C /usr/local -xzf go.tar.gz
+            cd {package}
+            go install "github.com/go-python/gopy@$(go list -m -f '{{.Version}}' github.com/go-python/gopy)"
+            go install "golang.org/x/tools/cmd/goimports@$(go list -m -f '{{.Version}}' golang.org/x/tools)"
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.11'
+
+      - name: Setup LXD
+        uses: canonical/setup-lxd@8c6a87bfb56aa48f3fb9b830baa18562d8bfd4ee # v1
+        with:
+          channel: latest/edge
+
+      - name: Allow LXD bridge traffic
+        run: sudo iptables -P FORWARD ACCEPT
+
+      - name: Install wheel
+        run: pip install pytest wheelhouse/*.whl
+
+      - name: Run Python e2e tests
+        env:
+          HOSTLER_REQUIRE_BACKEND: lxd
+        working-directory: tests
+        run: python -m pytest -v -k lxd --rootdir .. --import-mode=importlib -c ../pyproject.toml

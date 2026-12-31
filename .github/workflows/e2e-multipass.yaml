@@ -1,0 +1,83 @@
+---
+name: E2E -- Multipass
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  e2e-multipass:
+    name: E2E Ubuntu (multipass)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Build wheel
+        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        with:
+          output-dir: wheelhouse
+        env:
+          CIBW_BUILD: "cp311-*_x86_64"
+          CIBW_SKIP: "*-musllinux_x86_64"
+          CIBW_ARCHS: "native"
+          CIBW_ENVIRONMENT: >
+            PATH=$PATH:/usr/local/go/bin
+          CIBW_BEFORE_ALL_LINUX: |
+            curl -o go.tar.gz https://dl.google.com/go/go1.26.8.linux-amd64.tar.gz
+            tar -C /usr/local -xzf go.tar.gz
+            cd {package}
+            go install "github.com/go-python/gopy@$(go list -m -f '{{.Version}}' github.com/go-python/gopy)"
+            go install "golang.org/x/tools/cmd/goimports@$(go list -m -f '{{.Version}}' golang.org/x/tools)"
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.11'
+
+      - name: Install multipass
+        run: |
+          sudo snap install multipass
+          # multipassd can take a few seconds to finish initializing after
+          # snap install (e.g. writing its root cert); retry until ready.
+          # Root is the first client, so the daemon trusts it; root then sets
+          # a passphrase that the runner user authenticates with.
+          passphrase="$(openssl rand -hex 16)"
+          for i in $(seq 1 10); do
+            if sudo multipass set local.passphrase="$passphrase"; then
+              break
+            fi
+            echo "multipassd not ready yet, retrying in 3s... ($i/10)"
+            sleep 3
+          done
+          # Trusting the first client makes multipassd recreate its socket,
+          # now open to all users; retry until it is back.
+          for i in $(seq 1 10); do
+            if multipass authenticate "$passphrase"; then
+              multipass list
+              exit 0
+            fi
+            echo "multipass socket not ready yet, retrying in 3s... ($i/10)"
+            sleep 3
+          done
+          echo "multipass did not become ready in time" >&2
+          exit 1
+
+      - name: Install wheel
+        run: pip install pytest wheelhouse/*.whl
+
+      - name: Run Python e2e tests
+        env:
+          HOSTLER_REQUIRE_BACKEND: multipass
+        working-directory: tests
+        run: python -m pytest -v -k multipass --rootdir .. --import-mode=importlib -c ../pyproject.toml

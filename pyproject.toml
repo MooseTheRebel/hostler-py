@@ -1,0 +1,9 @@
+[build-system]
+requires = ["setuptools>=40.8.0", "pybindgen"]
+build-backend = "setuptools.build_meta"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff.lint.isort]
+known-third-party = ["hostler"]
