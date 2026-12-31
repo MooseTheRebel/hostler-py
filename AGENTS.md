@@ -17,6 +17,8 @@ packaging, and the pytest suite.
 | `deps.go` | Blank import that keeps hostler in `go.mod` through `go mod tidy` |
 | `setup.py`, `pyproject.toml`, `version.txt` | gopy + setuptools wheel |
 | `tests/` | pytest suite run against the installed wheel |
+| `.github/workflows/_build-and-test-wheels.yaml` | Wheel matrix build + pytest, shared by CI and publish |
+| `.release-please-config.json`, `.release-please-manifest.json`, `CHANGELOG.md` | release-please; `version.txt` and `CHANGELOG.md` are bumped by its release PR |
 | `scripts/test-lxd-in-vm.sh` | Builds the wheel and runs the LXD pytest suite inside a Multipass VM |
 | `hostler/`, `build/`, `dist/`, `.venv/` | Generated; never edit, never commit |
 
@@ -36,6 +38,8 @@ Go is pinned to Homebrew `go@1.26`; prefix Go commands with
   absent, unless `HOSTLER_REQUIRE_BACKEND=lxd,multipass` makes skips fail.
 - Python tooling uses `uv`, never poetry or bare `pip`.
 - Little to no code comments; match the surrounding style.
+- **Never hand-edit `version.txt`, `CHANGELOG.md` or the release-please
+  manifest.** PR titles must be Conventional Commits; release-please owns versions.
 
 ## Gotchas
 

@@ -1,0 +1,36 @@
+---
+name: Release Please
+
+# lint-pr-title.yaml enforces Conventional Commits PR titles; squash merges
+# make the PR title the commit message that release-please parses.
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
+        id: release
+        with:
+          config-file: .release-please-config.json
+          manifest-file: .release-please-manifest.json
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      # Releases made with GITHUB_TOKEN trigger no workflows, so start publishing explicitly.
+      - name: Trigger publish workflow
+        if: ${{ steps.release.outputs.releases_created == 'true' }}
+        run: gh workflow run publish.yaml
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}

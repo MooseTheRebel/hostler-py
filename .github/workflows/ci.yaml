@@ -17,37 +17,6 @@ permissions:
   contents: read
 
 jobs:
-  pytest:
-    name: pytest (non-lifecycle)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: go.sum
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: '3.11'
-      - name: Install gopy and goimports
-        run: |
-          go install "github.com/go-python/gopy@$(go list -m -f '{{.Version}}' github.com/go-python/gopy)"
-          go install "golang.org/x/tools/cmd/goimports@$(go list -m -f '{{.Version}}' golang.org/x/tools)"
-      - name: Build and install wheel
-        run: |
-          python -m venv .venv
-          .venv/bin/pip install pybindgen setuptools wheel "pytest>=8,<10"
-          CGO_ENABLED=1 PATH="$PATH:$(go env GOPATH)/bin" gopy build -output=hostler -vm="$PWD/.venv/bin/python" github.com/MooseTheRebel/hostler
-          .venv/bin/python setup.py bdist_wheel
-          .venv/bin/pip install dist/hostler-*.whl
-      - name: Run pytest
-        working-directory: tests
-        run: ../.venv/bin/python -m pytest -v -k "not lifecycle" --rootdir .. --import-mode=importlib -c ../pyproject.toml
-
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -59,3 +28,6 @@ jobs:
         with:
           python-version: '3.11'
       - uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
+
+  build-and-test-wheels:
+    uses: $/.github/workflows/_build-and-test-wheels.yaml

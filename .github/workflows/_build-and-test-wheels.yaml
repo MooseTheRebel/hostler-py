@@ -1,0 +1,196 @@
+---
+# Shared by ci.yaml and publish.yaml, so a release publishes exactly what CI
+# built and tested. The `versions` job is the only place that lists supported
+# Python versions.
+
+name: Build and test wheels
+
+on:
+  workflow_call:
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+jobs:
+  versions:
+    runs-on: ubuntu-22.04
+    outputs:
+      python3_versions: ${{ steps.set.outputs.versions }}
+    steps:
+      - id: set
+        run: echo 'versions=[11, 12, 13, 14, 15]' >> "$GITHUB_OUTPUT"
+
+  build_macos:
+    needs: versions
+    name: macOS Python 3.${{ matrix.python3_version }} ${{ matrix.arch_cibw_go[0] }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python3_version: ${{ fromJSON(needs.versions.outputs.python3_versions) }}
+        arch_cibw_go:
+          - [ "x86_64", "amd64" ]
+          - [ "arm64", "arm64" ]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version: "1.26.x"
+          cache: false
+
+      - name: Install gopy and goimports
+        run: |
+          go install "github.com/go-python/gopy@$(go list -m -f '{{.Version}}' github.com/go-python/gopy)"
+          go install "golang.org/x/tools/cmd/goimports@$(go list -m -f '{{.Version}}' golang.org/x/tools)"
+
+      - name: Install Python 3.${{ matrix.python3_version }}
+        run: |
+          brew info --formula "python@3.${MATRIX_PYTHON3_VERSION}" >/dev/null 2>&1 || brew update
+          brew install --force --overwrite "python@3.${MATRIX_PYTHON3_VERSION}"
+          BREW_PREFIX="$(brew --prefix)"
+          ln -s "$BREW_PREFIX/opt/python@3.${MATRIX_PYTHON3_VERSION}/bin/python3.${MATRIX_PYTHON3_VERSION}" "$BREW_PREFIX/bin/python_for_build"
+          echo "PYTHON_FOR_BUILD=$BREW_PREFIX/bin/python_for_build" >> "$GITHUB_ENV"
+          "$BREW_PREFIX/bin/python_for_build" --version
+        env:
+          MATRIX_PYTHON3_VERSION: ${{ matrix.python3_version }}
+
+      - name: Create CC wrapper to replace deprecated -Ofast flag
+        run: |
+          cat > /tmp/cc-wrapper.sh << 'EOF'
+          #!/bin/bash
+          args=()
+          for arg in "$@"; do
+            [[ "$arg" == "-Ofast" ]] && args+=("-O3" "-ffast-math") || args+=("$arg")
+          done
+          exec clang "${args[@]}"
+          EOF
+          chmod +x /tmp/cc-wrapper.sh
+
+      - name: Install cibuildwheel and pybindgen
+        run: $PYTHON_FOR_BUILD -m pip install --break-system-packages cibuildwheel==4.3.5 pybindgen
+
+      - name: Build wheels
+        run: $PYTHON_FOR_BUILD -m cibuildwheel --output-dir wheelhouse
+        env:
+          CGO_ENABLED: 1
+          CIBW_ARCHS: ${{ matrix.arch_cibw_go[0] }}
+          CIBW_REPAIR_WHEEL_COMMAND_MACOS: ""
+          PYTHON_BINARY_PATH: ${{ env.PYTHON_FOR_BUILD }}
+          CIBW_BUILD: "cp3${{ matrix.python3_version }}-*"
+          CIBW_ENVIRONMENT: >
+            GOARCH=${{ matrix.arch_cibw_go[1] }}
+            CC=/tmp/cc-wrapper.sh
+
+      - name: Upload wheels
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: wheels-macos-py3${{ matrix.python3_version }}-${{ matrix.arch_cibw_go[0] }}
+          path: ./wheelhouse/*.whl
+
+  build_linux:
+    needs: versions
+    name: Linux ${{ matrix.arch }} ${{ matrix.libc }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-22.04,     arch: x86_64,  goarch: amd64, libc: manylinux }
+          - { runner: ubuntu-24.04-arm, arch: aarch64, goarch: arm64, libc: manylinux }
+          - { runner: ubuntu-24.04-arm, arch: aarch64, goarch: arm64, libc: musllinux }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Compute CIBW_BUILD selector from supported versions
+        run: |
+          pattern="$(echo "$PYTHON3_VERSIONS" \
+            | jq -r --arg libc "$MATRIX_LIBC" '[.[] | "cp3\(.)-\($libc)_*"] | join(" ")')"
+          echo "CIBW_BUILD_PATTERN=$pattern" >> "$GITHUB_ENV"
+        env:
+          PYTHON3_VERSIONS: ${{ needs.versions.outputs.python3_versions }}
+          MATRIX_LIBC: ${{ matrix.libc }}
+
+      - name: Build wheels
+        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        with:
+          output-dir: wheelhouse
+        env:
+          CIBW_BUILD: ${{ env.CIBW_BUILD_PATTERN }}
+          CIBW_ARCHS: "native"
+          CIBW_ENVIRONMENT: >
+            PATH=$PATH:/usr/local/go/bin
+          CIBW_BEFORE_ALL_LINUX: |
+            curl -fsSL -o go.tar.gz https://dl.google.com/go/go1.26.8.linux-${{ matrix.goarch }}.tar.gz
+            tar -C /usr/local -xzf go.tar.gz
+            cd {package}
+            go install "github.com/go-python/gopy@$(go list -m -f '{{.Version}}' github.com/go-python/gopy)"
+            go install "golang.org/x/tools/cmd/goimports@$(go list -m -f '{{.Version}}' golang.org/x/tools)"
+
+      - name: Upload wheels
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: wheels-linux-${{ matrix.arch }}-${{ matrix.libc }}
+          path: ./wheelhouse/*.whl
+
+  test:
+    needs: [ versions, build_macos, build_linux ]
+    name: pytest (${{ matrix.os }}, Python 3.${{ matrix.python3_version }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-22.04, ubuntu-24.04-arm, macos-latest ]
+        python3_version: ${{ fromJSON(needs.versions.outputs.python3_versions) }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Download wheels
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: wheelhouse
+          pattern: wheels-*
+          merge-multiple: true
+
+      - name: Set up Python 3.${{ matrix.python3_version }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.${{ matrix.python3_version }}"
+
+      - name: Install the wheel built for this interpreter
+        run: |
+          tag="cp3${MATRIX_PYTHON3_VERSION}"
+          arch="$(uname -m)"
+          case "$RUNNER_OS" in
+            Linux) platform_glob="*manylinux*${arch}*" ;;
+            macOS) platform_glob="*macosx*${arch}*" ;;
+            *)
+              echo "error: unsupported runner OS '$RUNNER_OS'" >&2
+              exit 1
+              ;;
+          esac
+          wheel="$(find wheelhouse -name "hostler-*-${tag}-${tag}-${platform_glob}.whl" | head -n1)"
+          if [ -z "$wheel" ]; then
+            echo "error: no wheel found matching ${tag} / ${platform_glob} in wheelhouse/" >&2
+            find wheelhouse -type f
+            exit 1
+          fi
+          echo "Installing $wheel"
+          python -m pip install "$wheel" "pytest>=8,<10"
+        env:
+          MATRIX_PYTHON3_VERSION: ${{ matrix.python3_version }}
+
+      - name: Run pytest
+        working-directory: tests
+        run: python -m pytest -v -k "not lifecycle" -p no:cacheprovider --rootdir .. --import-mode=importlib -c ../pyproject.toml

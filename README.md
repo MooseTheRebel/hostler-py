@@ -9,11 +9,13 @@ variables.
 
 ## Install
 
-Build the wheel (see [Development](#development)) and install it:
-
 ```sh
-uv pip install dist/hostler-*.whl
+uv pip install hostler
 ```
+
+Wheels are published for CPython 3.11–3.15 on macOS (x86_64, arm64) and Linux
+(manylinux x86_64 and aarch64, musllinux aarch64). To build from source, see
+[Development](#development).
 
 ## Usage
 
@@ -68,6 +70,16 @@ pinned in `go.mod`).
 
 `HOSTLER_REQUIRE_BACKEND=lxd|multipass` (comma-separated) makes the lifecycle
 tests fail instead of skip when that backend is unavailable.
+
+## Releases
+
+[release-please](https://github.com/googleapis/release-please) drives
+releases from Conventional Commits on `main`. PR titles must follow
+Conventional Commits (enforced by `lint-pr-title.yaml`); squash-merge so the
+title becomes the commit message. Merging the release PR that release-please
+opens bumps `version.txt`, updates `CHANGELOG.md`, tags `vX.Y.Z`, creates the
+GitHub release, and runs `publish.yaml`, which builds and tests every wheel and
+uploads them to PyPI through trusted publishing.
 
 ## License
 
